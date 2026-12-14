@@ -39,6 +39,8 @@ const country = (v: unknown) =>
 const city = (v: unknown) =>
   ["gurgaon", "gurugram"].includes(text(v)) ? "gurugram" : text(v)
 const state = (v: unknown) => text(indiaStateName(v))
+const blank = (v: unknown) =>
+  v == null || (typeof v === "string" && !v.trim())
 const phone = (v: unknown) =>
   String(v ?? "")
     .replace(/\D/g, "")
@@ -303,20 +305,43 @@ export function reviewExistingOrder(
     ["billing_address", "billing_address"],
     ["billing_address_2", "billing_address_2"],
     ["billing_city", "billing_city"],
-    ["billing_state_name", "billing_state"],
-    ["billing_pincode", "billing_pincode"],
     ["billing_email", "billing_email"],
   ])
     compare(
       billing?.[actual],
       expected[wanted],
       "billing." + wanted,
-      wanted === "billing_city"
-        ? city
-        : wanted === "billing_state"
-          ? state
-          : text
+      wanted === "billing_city" ? city : text
     )
+  // For separate addresses, orders/show can leave the state and PIN blank
+  // while returning the submitted billing values under others. Verify every
+  // populated copy so an original value cannot hide a later address change.
+  const allowSeparateBilling = [
+    originalSameAddress,
+    remote?.shipping_is_billing,
+  ].every((flag) => flag == null || [false, 0, "0"].includes(flag))
+  for (const [field, current, normalize] of [
+    ["state", billing?.billing_state_name, state],
+    ["pincode", billing?.billing_pincode, text],
+  ] as const) {
+    const key = "billing_" + field
+    if (expected.shipping_is_billing !== false) {
+      compare(current, expected[key], "billing." + key, normalize)
+      continue
+    }
+    const original = remote?.others?.[key]
+    const matches = (value: unknown) =>
+      (typeof value === "string" ||
+        (field === "pincode" && Number.isSafeInteger(value))) &&
+      normalize(value) === normalize(expected[key])
+    const useOriginal = blank(current)
+    const verified = useOriginal
+      ? allowSeparateBilling && matches(original)
+      : matches(current) && (blank(original) || matches(original))
+    check(verified, "billing." + key)
+    if (verified && useOriginal)
+      warnings.push("billing." + field + "_from_others")
+  }
   compare(
     billing?.billing_country_name,
     expected.billing_country,

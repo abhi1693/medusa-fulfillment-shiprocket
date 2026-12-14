@@ -199,6 +199,104 @@ test("native province codes match carrier state names, including masked shipment
     ).issues.includes("recipient.phone_unverifiable")
   )
 })
+function distinctBillingFixture() {
+  const wanted = {
+    ...expected,
+    shipping_is_billing: false,
+    billing_address: "Fixture billing street",
+    billing_city: "Gurugram",
+    billing_state: "in-hr",
+    billing_pincode: "122001",
+  }
+  const remote = remoteFixture(wanted, binding)
+  remote.shipping_is_billing = 0
+  remote.billing_state_name = ""
+  remote.billing_pincode = ""
+  remote.others.billing_state = "Haryana"
+  remote.others.billing_pincode = 122001
+  const inspect = () =>
+    reviewExistingOrder(
+      { data: remote },
+      wanted,
+      "123",
+      binding,
+      "order_fixture",
+      2
+    )
+  return { wanted, remote, inspect }
+}
+
+test("distinct billing state and PIN can each be verified from the original order fields", () => {
+  const { remote, inspect } = distinctBillingFixture()
+  const before = structuredClone(remote)
+  const result = inspect()
+  assert.equal(result.ready, true, result.issues.join(","))
+  assert.deepEqual(remote, before)
+  assert.deepEqual(result.warnings, [
+    "billing.state_from_others",
+    "billing.pincode_from_others",
+  ])
+  assert.ok(!JSON.stringify(result).includes("122001"))
+  remote.billing_state_name = "HARYANA"
+  remote.billing_pincode = null
+  remote.others.billing_pincode = "122001"
+  assert.equal(inspect().ready, true)
+  assert.deepEqual(inspect().warnings, ["billing.pincode_from_others"])
+  remote.billing_state_name = "  "
+  remote.billing_pincode = "122001"
+  delete remote.others.billing_pincode
+  assert.equal(inspect().ready, true)
+  assert.deepEqual(inspect().warnings, ["billing.state_from_others"])
+  remote.billing_state_name = "Haryana"
+  delete remote.others.billing_state
+  assert.equal(inspect().ready, true)
+  assert.deepEqual(inspect().warnings, [])
+})
+
+test("missing, malformed or conflicting billing evidence blocks distinct addresses", () => {
+  for (const [primary, original, valid, wrong] of [
+    ["billing_state_name", "billing_state", "Haryana", "Delhi"],
+    ["billing_pincode", "billing_pincode", "122001", "110077"],
+  ]) {
+    for (const [current, nested] of [
+      ["", undefined],
+      ["", null],
+      ["", " "],
+      ["", [valid]],
+      ["", wrong],
+      [wrong, valid],
+      [valid, wrong],
+      [0, valid],
+      [[valid], valid],
+      [[valid], undefined],
+    ]) {
+      const { remote, inspect } = distinctBillingFixture()
+      remote[primary] = current
+      remote.others[original] = nested
+      assert.deepEqual(inspect().issues, ["billing." + original])
+    }
+  }
+})
+
+test("nested billing fields never substitute for the recipient, other billing fields or a distinct address request", () => {
+  for (const change of [
+    { customer_pincode: "122001" },
+    { billing_address: "" },
+    { billing_city: "Delhi" },
+    { shipping_is_billing: 1 },
+  ]) {
+    const { remote, inspect } = distinctBillingFixture()
+    Object.assign(remote, change)
+    assert.equal(inspect().ready, false)
+  }
+  const { wanted, remote, inspect } = distinctBillingFixture()
+  remote.others.shipping_is_billing = true
+  assert.equal(inspect().ready, false)
+  remote.others.shipping_is_billing = false
+  wanted.shipping_is_billing = true
+  assert.equal(inspect().ready, false)
+})
+
 test("explicit original same-address flag corroborates omitted billing only after verifying the matching recipient", () => {
   const wanted = {
     ...expected,
