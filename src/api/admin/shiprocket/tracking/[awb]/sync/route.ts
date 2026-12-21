@@ -1,4 +1,3 @@
-import type { DocumentCheck } from "../../../../../../shared/document-download"
 import { shiprocketConnection } from "../../../../../../shared/connection"
 import type {
   AuthenticatedMedusaRequest,
@@ -34,9 +33,19 @@ export const POST = async (
     )
   }
 
+  const operation = (req.body as any)?.operation ?? "tracking"
   try {
     const logger = req.scope.resolve("logger")
+    if (operation !== "tracking" && operation !== "documents")
+      return fail(res, 400, "INVALID_OPERATION", "Invalid sync operation")
     const lockId = (req.body as any)?.fulfillment_id
+    if (operation === "documents" && !lockId)
+      return fail(
+        res,
+        400,
+        "MISSING_DATA",
+        "Document requests require a fulfillment"
+      )
     return await req.scope.resolve<any>("locking").execute(
       `shiprocket:pickup:${String(lockId ?? awb)}`,
       async () => {
@@ -106,14 +115,89 @@ export const POST = async (
                 }
               }
             } catch {
-              logger.warn(
-                "Shiprocket shipment state could not be verified; manifest generation skipped"
-              )
+              logger.warn("Shiprocket shipment state could not be verified")
             }
           }
+          if (
+            operation === "documents" &&
+            (!pickup || !fulfillment?.data?.shipment_id)
+          )
+            return fail(
+              res,
+              502,
+              "UNVERIFIED_SHIPMENT",
+              "Could not verify shipment for documents"
+            )
+
+          if (pickup && fulfillment) {
+            const nextData = {
+              ...fulfillment.data,
+              shiprocket_pickup_confirmed: pickup.scheduled,
+              shiprocket_pickup_error: pickup.failed === true,
+            }
+            if (pickup.scheduled || pickup.failed)
+              nextData.shiprocket_pickup_pending = false
+            if (pickup.pickup_scheduled_date)
+              nextData.shiprocket_pickup_scheduled_date =
+                pickup.pickup_scheduled_date
+
+            if (operation === "documents") {
+              const docs = await client.createDocuments(
+                {
+                  shipment_id: fulfillment.data.shipment_id,
+                  order_id:
+                    fulfillment.data.sr_order_id || fulfillment.data.order_id,
+                },
+                {
+                  saved: fulfillment.data,
+                  pickupConfirmed: pickup?.scheduled === true,
+                  pickupFailed: pickup.failed === true,
+                }
+              )
+
+              nextData.shiprocket_document_status = docs.status || {}
+              if (docs.label) nextData.label_url = docs.label
+              if (docs.invoice) nextData.invoice_url = docs.invoice
+              if (docs.manifest) nextData.manifest_url = docs.manifest
+              const documents = {
+                status: docs.status || {},
+                label_url: String(nextData.label_url || ""),
+                invoice_url: String(nextData.invoice_url || ""),
+                manifest_url: String(nextData.manifest_url || ""),
+              }
+              // Update fulfillment with new document URLs
+              await fulfillmentService.updateFulfillment(fulfillmentId, {
+                data: nextData,
+                ...(docs.label && fulfillment.labels?.length
+                  ? {
+                      labels: fulfillment.labels.map((label: any) => ({
+                        id: label.id,
+                        tracking_number: label.tracking_number,
+                        tracking_url: label.tracking_url,
+                        label_url:
+                          label.tracking_number === awb
+                            ? docs.label
+                            : label.label_url,
+                      })),
+                    }
+                  : {}),
+              })
+              return ok(res, { pickup, documents }, 200)
+            }
+
+            if (
+              Object.keys(nextData).some(
+                (key) => nextData[key] !== fulfillment.data[key]
+              )
+            )
+              await fulfillmentService.updateFulfillment(fulfillmentId, {
+                data: nextData,
+              })
+          }
+
           const existing = await trackingService.findByAwb(awb)
 
-          // Documents must not depend on whether activity tracking is available yet.
+          // A verified shipment can supply pickup state before the first scan.
           type TrackingResponse = Awaited<
             ReturnType<ShiprocketClient["getTrackingInfo"]>
           >
@@ -226,91 +310,6 @@ export const POST = async (
             raw_payload: trackingResponse,
           })
 
-          // Handle document generation if fulfillment_id is provided
-          let documents: {
-            status: Record<string, DocumentCheck>
-            label_url: string
-            invoice_url: string
-            manifest_url: string
-          } | null = null
-          if (fulfillment && pickup) {
-            try {
-              if (fulfillment?.data?.shipment_id) {
-                logger.debug(
-                  `Syncing documents for Shipment ID: ${fulfillment.data.shipment_id}, Order ID: ${fulfillment.data.sr_order_id || fulfillment.data.order_id}`
-                )
-
-                const docs = await client.createDocuments(
-                  {
-                    shipment_id: fulfillment.data.shipment_id,
-                    order_id:
-                      fulfillment.data.sr_order_id || fulfillment.data.order_id,
-                  },
-                  {
-                    saved: fulfillment.data,
-                    pickupConfirmed: pickup?.scheduled === true,
-                    pickupFailed: pickup.failed === true,
-                  }
-                )
-
-                logger.debug(
-                  `Shiprocket document URLs returned: label=${!!docs.label}, invoice=${!!docs.invoice}, manifest=${!!docs.manifest}`
-                )
-
-                // Only overwrite URLs that actually came back; a partial
-                // upstream failure must not erase previously good URLs.
-                const nextData: Record<string, unknown> = {
-                  ...fulfillment.data,
-                }
-                nextData.shiprocket_document_status = docs.status || {}
-                if (pickup)
-                  nextData.shiprocket_pickup_confirmed = pickup.scheduled
-                nextData.shiprocket_pickup_error = pickup.failed === true
-                if (pickup?.scheduled || pickup.failed)
-                  nextData.shiprocket_pickup_pending = false
-                if (pickup?.pickup_scheduled_date)
-                  nextData.shiprocket_pickup_scheduled_date =
-                    pickup.pickup_scheduled_date
-                if (docs.label) nextData.label_url = docs.label
-                if (docs.invoice) nextData.invoice_url = docs.invoice
-                if (docs.manifest) nextData.manifest_url = docs.manifest
-                documents = {
-                  status: docs.status || {},
-                  label_url: String(nextData.label_url || ""),
-                  invoice_url: String(nextData.invoice_url || ""),
-                  manifest_url: String(nextData.manifest_url || ""),
-                }
-                // Update fulfillment with new document URLs
-                await fulfillmentService.updateFulfillment(fulfillmentId, {
-                  data: nextData,
-                  ...(docs.label && fulfillment.labels?.length
-                    ? {
-                        labels: fulfillment.labels.map((label: any) => ({
-                          id: label.id,
-                          tracking_number: label.tracking_number,
-                          tracking_url: label.tracking_url,
-                          label_url:
-                            label.tracking_number === awb
-                              ? docs.label
-                              : label.label_url,
-                        })),
-                      }
-                    : {}),
-                })
-                logger.debug("Fulfillment updated with new document URLs")
-              } else {
-                logger.warn(
-                  "Fulfillment missing shipment_id, cannot generate documents"
-                )
-              }
-            } catch (docError) {
-              logger.error(
-                `Failed to update documents: ${(docError as Error).message}`
-              )
-              // Continue execution, don't fail the whole sync
-            }
-          }
-
           return ok(
             res,
             {
@@ -324,7 +323,6 @@ export const POST = async (
                 updated_at: tracking.updated_at,
               },
               pickup,
-              documents, // Return documents if found
             },
             200
           )
@@ -344,6 +342,8 @@ export const POST = async (
       `Admin tracking sync error: ${error instanceof Error ? error.message : "unknown error"}`
     )
 
+    if (operation === "documents")
+      return fail(res, 500, "DOCUMENTS_FAILED", "Failed to retrieve documents")
     return fail(res, 500, "SYNC_FAILED", "Failed to sync tracking data")
   }
 }

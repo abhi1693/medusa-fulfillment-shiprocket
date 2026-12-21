@@ -167,7 +167,9 @@ function setup(t: any, verify = false) {
     )
     return { status, result }
   }
-  return { client, state, calls, logs, fulfillment, updates, route }
+  const documents = () =>
+    route(syncRoute, { fulfillment_id: fulfillment.id, operation: "documents" })
+  return { client, state, calls, logs, fulfillment, updates, route, documents }
 }
 
 test("pickup requires semantic confirmation and preserves the carrier slot", async (t) => {
@@ -367,6 +369,8 @@ test("sync recovers pickup without activity scans and reuses saved documents", a
   assert.equal(response.status, 200)
   assert.equal(response.result.pickup.scheduled, true)
   assert.equal(response.result.tracking.current_status, "Pickup Scheduled")
+  assert.equal(response.result.documents, undefined)
+  await f.documents()
   assert.equal(f.fulfillment.data.shiprocket_pickup_confirmed, true)
   assert.equal(
     f.fulfillment.labels[0].label_url,
@@ -382,10 +386,18 @@ test("sync recovers pickup without activity scans and reuses saved documents", a
   delete f.state.shipment.pickup_scheduled_date
   response = await f.route(syncRoute)
   assert.equal(f.fulfillment.data.manifest_url, manifest)
-  assert.deepEqual(response.result.documents.status, {})
+  assert.equal(response.result.documents, undefined)
+  assert.equal(
+    f.fulfillment.data.shiprocket_document_status.manifest.available,
+    false
+  )
+  assert.deepEqual((await f.documents()).result.documents.status, {})
   assert.deepEqual(f.fulfillment.data.shiprocket_document_status, {})
-  assert.deepEqual(f.calls.filter(c => /manifest|generate|invoice/.test(c.url)), [])
-  assert.ok(f.calls.some(c => c.url.includes("/track/awb/")))
+  assert.deepEqual(
+    f.calls.filter((c) => /manifest|generate|invoice/.test(c.url)),
+    []
+  )
+  assert.ok(f.calls.some((c) => c.url.includes("/track/awb/")))
   const trackingUpdates = f.updates.filter((d) => d.awb)
   assert.equal(
     trackingUpdates[0].pickup_scheduled_date.toISOString(),
@@ -414,8 +426,10 @@ test("verified shipment documents remain retryable when activity tracking fails 
   f.state.shipment.status = 3
   for (const tracking of [{}, Error("Fixture tracking unavailable")]) {
     f.state.tracking = tracking
-    const response = await f.route(syncRoute)
+    const response = await f.documents()
     assert.equal(response.status, 200)
+    assert.equal(response.result.tracking, undefined)
+    assert.ok(!f.calls.some((c) => c.url.includes("/track/awb/")))
     assert.ok(response.result.documents.label_url)
     assert.ok(response.result.documents.manifest_url)
   }
@@ -427,6 +441,7 @@ test("sync validates binding before any mutation and skips documents when remote
   assert.equal((await f.route(syncRoute, undefined, "OTHER123456")).status, 400)
   assert.equal(f.updates.length, 0)
   f.state.shipment.order_id = 101
+  assert.equal((await f.documents()).status, 502)
   assert.equal((await f.route(syncRoute)).status, 200)
   assert.ok(!f.calls.some((c) => c.url.includes("generate")))
 })
@@ -458,7 +473,7 @@ test("pickup error overrides retained dates and saved confirmation during docume
     await f.client.inspectPickup(f.fulfillment.data, "AWB123456"),
     { scheduled: false, can_schedule: true, failed: true }
   )
-  const result = await f.route(syncRoute)
+  const result = await f.documents()
   assert.equal(result.status, 200)
   assert.equal(f.fulfillment.data.shiprocket_pickup_confirmed, false)
   assert.equal(f.fulfillment.data.shiprocket_pickup_error, true)
@@ -480,6 +495,7 @@ test("pickup error overrides retained dates and saved confirmation during docume
   f.state.shipment.status = 3
   f.state.tracking = { tracking_data: { track_status: 1, current_status: 13 } }
   const recovered = await f.route(syncRoute)
+  await f.documents()
   assert.equal(f.fulfillment.data.shiprocket_pickup_error, false)
   assert.equal(f.fulfillment.data.shiprocket_pickup_confirmed, true)
   assert.equal(recovered.result.tracking.current_status, "Pickup Scheduled")
@@ -553,9 +569,13 @@ test("sync retries only a missing manifest and keeps tracking success separate",
   const result = await f.route(syncRoute)
   assert.equal(result.status, 200)
   assert.equal(result.result.tracking.current_status, "In Transit")
-  assert.equal(result.result.documents.status.manifest.available, false)
+  assert.equal(result.result.documents, undefined)
+  const docs = await f.documents()
+  assert.equal(docs.result.documents.status.manifest.available, false)
   assert.deepEqual(
-    f.calls.map(c => c.url).filter(url => /manifest|generate|invoice/.test(url)),
+    f.calls
+      .map((c) => c.url)
+      .filter((url) => /manifest|generate|invoice/.test(url)),
     ["/manifests/generate"]
   )
 })
@@ -583,7 +603,62 @@ test("verified saved PDFs are reused and only expired links are replaced", async
   assert.equal(docs.invoice, f.state.invoice.invoice_url)
   assert.equal(docs.status?.manifest.available, true)
   assert.deepEqual(
-    f.calls.map(c => c.url).filter(url => /manifest|generate|invoice/.test(url)),
+    f.calls
+      .map((c) => c.url)
+      .filter((url) => /manifest|generate|invoice/.test(url)),
     ["/orders/print/invoice"]
   )
+})
+
+test("refresh never requests documents or verifies PDFs, even when links are missing", async (t) => {
+  const f = setup(t)
+  f.state.shipment.status = 3
+  f.state.tracking.tracking_data.current_status = "In Transit"
+  f.fulfillment.data.label_url = "https://sr-core-cdn.kartrocket.com/saved.pdf"
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("%PDF-")
+  )
+  const create = t.mock.method(ShiprocketClient.prototype, "createDocuments")
+  for (const operation of [undefined, "tracking"]) {
+    const response = await f.route(syncRoute, {
+      fulfillment_id: f.fulfillment.id,
+      operation,
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.result.tracking.current_status, "In Transit")
+    assert.equal(response.result.documents, undefined)
+  }
+  assert.equal(create.mock.callCount(), 0)
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(f.calls.filter((c) => c.url.includes("/track/awb/")).length, 2)
+  assert.deepEqual(
+    f.calls.filter((c) => /manifest|generate|invoice/.test(c.url)),
+    []
+  )
+})
+
+test("document requests require a bound fulfillment and a known operation", async (t) => {
+  const f = setup(t)
+  assert.equal(
+    (await f.route(syncRoute, { operation: "documents" })).status,
+    400
+  )
+  assert.equal((await f.route(syncRoute, { operation: "both" })).status, 400)
+  assert.equal(
+    (
+      await f.route(
+        syncRoute,
+        {
+          operation: "documents",
+          fulfillment_id: f.fulfillment.id,
+        },
+        "OTHER123456"
+      )
+    ).status,
+    400
+  )
+  assert.equal(f.calls.length, 0)
+  assert.equal(f.updates.length, 0)
 })

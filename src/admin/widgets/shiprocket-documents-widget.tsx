@@ -75,7 +75,9 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
   // Widget State
   const [tracking, setTracking] = useState<any | null>(null)
   const [loading, setLoading] = useState(false)
-  const [syncing, setSyncing] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const syncing = refreshing || generating
   const [assigning, setAssigning] = useState(false)
   const [checkingAwb, setCheckingAwb] = useState(false)
   const [pendingAwb, setPendingAwb] = useState<boolean | undefined>()
@@ -181,7 +183,7 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
       if (result.documents && !result.documents.label_url)
         setError(
           result.documents?.status?.label?.message ||
-            "AWB assigned. Shiprocket has not returned an available label. Sync to retry documents."
+            "AWB assigned. Shiprocket has not returned an available label. Use Generate documents to retry."
         )
       await queryClient.invalidateQueries()
     } catch (error) {
@@ -218,9 +220,35 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
     }
   }, [awb])
 
+  const generateDocuments = async () => {
+    if (!awb || !shiprocketFulfillment?.id || syncing) return
+    setGenerating(true)
+    try {
+      const result = await sdk.client.fetch<any>(
+        `/admin/shiprocket/tracking/${encodeURIComponent(awb)}/sync`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: {
+            fulfillment_id: shiprocketFulfillment.id,
+            operation: "documents",
+          },
+        }
+      )
+      if (!result.success || !result.documents)
+        throw Error(result.message || "Could not retrieve shipment documents")
+      setFetchedDocs(result.documents)
+      await queryClient.invalidateQueries()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Document request failed")
+    } finally {
+      setGenerating(false)
+    }
+  }
+
   const syncTracking = async () => {
     if (!awb || syncing) return
-    setSyncing(true)
+    setRefreshing(true)
     setError(null)
 
     try {
@@ -231,11 +259,13 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
           headers: {
             "Content-Type": "application/json",
           },
-          body: { fulfillment_id: shiprocketFulfillment?.id },
+          body: {
+            fulfillment_id: shiprocketFulfillment?.id,
+            operation: "tracking",
+          },
         }
       )
       if (result.success) {
-        if (result.documents) setFetchedDocs(result.documents)
         if (result.pickup === undefined)
           setError("Carrier pickup state could not be verified. Sync to retry.")
         // Refresh tracking
@@ -255,7 +285,7 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to sync tracking")
     } finally {
-      setSyncing(false)
+      setRefreshing(false)
     }
   }
 
@@ -279,6 +309,7 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
           pickup_confirmed: true,
         }))
         await syncTracking()
+        await generateDocuments()
       } else {
         setError(result.message || "Failed to schedule pickup")
       }
@@ -507,13 +538,13 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
             <Button
               variant="secondary"
               size="small"
-              aria-label="Sync tracking and documents"
+              aria-label="Refresh tracking"
               onClick={syncTracking}
-              disabled={syncing}
+              disabled={syncing || scheduling || assigning || canceling}
               className="bg-ui-bg-base hover:bg-ui-bg-subtle h-8 w-8 p-0 border-ui-border-strong shadow-sm group"
             >
               <ArrowPath
-                className={`w-3.5 h-3.5 ${syncing ? "animate-spin text-ui-fg-interactive" : "text-ui-fg-subtle group-hover:text-ui-fg-base"}`}
+                className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-ui-fg-interactive" : "text-ui-fg-subtle group-hover:text-ui-fg-base"}`}
               />
             </Button>
           )}
@@ -634,10 +665,13 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
                   <Button
                     variant="secondary"
                     size="small"
-                    onClick={syncTracking}
-                    disabled={syncing || scheduling || assigning}
+                    onClick={() => {
+                      setError(null)
+                      void generateDocuments()
+                    }}
+                    disabled={syncing || scheduling || assigning || canceling}
                   >
-                    {syncing
+                    {generating
                       ? "Generating documents…"
                       : documentFailure
                         ? "Retry documents"
