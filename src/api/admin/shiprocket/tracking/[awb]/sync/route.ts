@@ -1,3 +1,4 @@
+import type { DocumentCheck } from "../../../../../../shared/document-download"
 import { shiprocketConnection } from "../../../../../../shared/connection"
 import type {
   AuthenticatedMedusaRequest,
@@ -227,6 +228,7 @@ export const POST = async (
 
           // Handle document generation if fulfillment_id is provided
           let documents: {
+            status: Record<string, DocumentCheck>
             label_url: string
             invoice_url: string
             manifest_url: string
@@ -245,6 +247,7 @@ export const POST = async (
                       fulfillment.data.sr_order_id || fulfillment.data.order_id,
                   },
                   {
+                    saved: fulfillment.data,
                     pickupConfirmed: pickup?.scheduled === true,
                     pickupFailed: pickup.failed === true,
                   }
@@ -272,7 +275,7 @@ export const POST = async (
                 if (docs.invoice) nextData.invoice_url = docs.invoice
                 if (docs.manifest) nextData.manifest_url = docs.manifest
                 documents = {
-                  ...(docs.status ? { status: docs.status } : {}),
+                  status: docs.status || {},
                   label_url: String(nextData.label_url || ""),
                   invoice_url: String(nextData.invoice_url || ""),
                   manifest_url: String(nextData.manifest_url || ""),

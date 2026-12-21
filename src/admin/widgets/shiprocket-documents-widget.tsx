@@ -235,22 +235,7 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
         }
       )
       if (result.success) {
-        // Update documents if returned
-        if (result.documents) {
-          setFetchedDocs(result.documents)
-          if (
-            !result.documents.label_url ||
-            (result.pickup?.scheduled && !result.documents.manifest_url)
-          )
-            setError(
-              "Shiprocket has not returned all shipment documents. Sync to retry."
-            )
-          const failures = Object.entries(result.documents.status || {})
-            .filter(([, value]: any) => value?.available === false)
-            .map(([kind, value]: any) => `${kind}: ${value.message}`)
-          if (failures.length) setError(failures.join("; "))
-        }
-
+        if (result.documents) setFetchedDocs(result.documents)
         if (result.pickup === undefined)
           setError("Carrier pickup state could not be verified. Sync to retry.")
         // Refresh tracking
@@ -574,13 +559,22 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
                 ? `Updated: ${new Date(tracking.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
                 : "Tracking has not been synced"}
             </Text>
-            {(error || documentFailure) && (
+            {documentFailure && (
+              <Text
+                role="status"
+                size="xsmall"
+                className="text-ui-fg-subtle break-words"
+              >
+                Document warning — {documentFailure}
+              </Text>
+            )}
+            {error && (
               <Text
                 role="alert"
                 size="xsmall"
                 className="text-ui-fg-error break-words"
               >
-                {error || documentFailure}
+                {error}
               </Text>
             )}
           </div>
@@ -634,6 +628,7 @@ const ShiprocketDocumentsWidget = ({ data }: DetailWidgetProps<AdminOrder>) => {
               )}
               {awb &&
                 (!labelUrl ||
+                  !invoiceUrl ||
                   documentFailure ||
                   (isScheduled && !manifestUrl)) && (
                   <Button

@@ -7,7 +7,7 @@ import { POST as pickupRoute } from "../api/admin/shiprocket/tracking/[awb]/pick
 import { POST as syncRoute } from "../api/admin/shiprocket/tracking/[awb]/sync/route"
 import { carrierDate } from "../shared/carrier-date"
 
-function setup(t: any) {
+function setup(t: any, verify = false) {
   const adapter = axios.defaults.adapter
   const env = { ...process.env }
   process.env.SHIPROCKET_EMAIL = "fixture@example.test"
@@ -81,6 +81,7 @@ function setup(t: any) {
     email: process.env.SHIPROCKET_EMAIL,
     password: process.env.SHIPROCKET_PASSWORD,
     logger,
+    verify_documents: verify,
   })
   const fulfillment: any = {
     id: "ful_fixture",
@@ -358,7 +359,7 @@ test("pickup rejects absent or mismatching native AWBs, cancelled and mismatchin
   assert.equal(f.updates.length, 0)
 })
 
-test("sync recovers pickup without activity scans and preserves stored document URLs on partial failure", async (t) => {
+test("sync recovers pickup without activity scans and reuses saved documents", async (t) => {
   const f = setup(t)
   f.state.shipment.status = 3
   f.state.shipment.pickup_scheduled_date = "2026-11-18 10:00:00"
@@ -372,11 +373,19 @@ test("sync recovers pickup without activity scans and preserves stored document 
     "https://carrier.example.test/label.pdf"
   )
   const manifest = f.fulfillment.data.manifest_url
+  f.calls.length = 0
+  f.fulfillment.data.shiprocket_document_status = {
+    manifest: { available: false, message: "Manifest not generated" },
+  }
   f.state.label = { label_created: 0 }
   f.state.manifest = { status: 1, manifest_url: "" }
   delete f.state.shipment.pickup_scheduled_date
   response = await f.route(syncRoute)
   assert.equal(f.fulfillment.data.manifest_url, manifest)
+  assert.deepEqual(response.result.documents.status, {})
+  assert.deepEqual(f.fulfillment.data.shiprocket_document_status, {})
+  assert.deepEqual(f.calls.filter(c => /manifest|generate|invoice/.test(c.url)), [])
+  assert.ok(f.calls.some(c => c.url.includes("/track/awb/")))
   const trackingUpdates = f.updates.filter((d) => d.awb)
   assert.equal(
     trackingUpdates[0].pickup_scheduled_date.toISOString(),
@@ -531,4 +540,50 @@ test("successful pickup stores the entire original JSON and preserves it across 
   f.state.pickup = { pickup_status: 0, response: "Courier not available" }
   assert.equal((await f.route(pickupRoute)).status, 400)
   assert.deepEqual(f.fulfillment.data.shiprocket_pickup_response, raw)
+})
+
+test("sync retries only a missing manifest and keeps tracking success separate", async (t) => {
+  const f = setup(t)
+  f.state.shipment.status = 3
+  f.state.shipment.pickup_scheduled_date = "2026-11-18 10:00:00"
+  f.fulfillment.data.label_url = f.state.label.label_url
+  f.fulfillment.data.invoice_url = f.state.invoice.invoice_url
+  f.state.manifest = { status: 0, message: "Manifest not generated" }
+  f.state.tracking.tracking_data.current_status = "In Transit"
+  const result = await f.route(syncRoute)
+  assert.equal(result.status, 200)
+  assert.equal(result.result.tracking.current_status, "In Transit")
+  assert.equal(result.result.documents.status.manifest.available, false)
+  assert.deepEqual(
+    f.calls.map(c => c.url).filter(url => /manifest|generate|invoice/.test(url)),
+    ["/manifests/generate"]
+  )
+})
+
+test("verified saved PDFs are reused and only expired links are replaced", async (t) => {
+  const f = setup(t, true)
+  const base = "https://sr-core-cdn-stage.kartrocket.com/"
+  const saved = {
+    manifest_url: base + "manifest.pdf",
+    label_url: base + "label.pdf",
+    invoice_url: base + "expired.pdf",
+  }
+  f.state.invoice.invoice_url = base + "replacement.pdf"
+  t.mock.method(globalThis, "fetch", async (url: URL) =>
+    url.href === saved.invoice_url
+      ? new Response("Expired", { status: 403 })
+      : new Response("%PDF-fixture")
+  )
+  const docs = await f.client.createDocuments(f.fulfillment.data, {
+    saved,
+    pickupConfirmed: true,
+  })
+  assert.equal(docs.manifest, saved.manifest_url)
+  assert.equal(docs.label, saved.label_url)
+  assert.equal(docs.invoice, f.state.invoice.invoice_url)
+  assert.equal(docs.status?.manifest.available, true)
+  assert.deepEqual(
+    f.calls.map(c => c.url).filter(url => /manifest|generate|invoice/.test(url)),
+    ["/orders/print/invoice"]
+  )
 })

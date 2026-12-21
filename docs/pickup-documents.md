@@ -6,6 +6,8 @@ Pickup requires one shipment ID with an assigned AWB. An HTTP success is insuffi
 
 Generate labels using `shipment_id`, invoices using `ids` (order IDs), and manifests using `shipment_id` after confirmed pickup. Print an already generated manifest using `order_ids` only when the generation response explicitly names this shipment as already manifested. Require semantic success and a nonempty HTTPS URL. Initial fulfillment persists label/invoice URLs and native label records; it defers manifest generation without scheduling pickup. Sync preserves stored URLs on partial failure and updates matching native label entries through the public module service.
 
+Admin tracking sync reuses stored HTTPS links for the selected fulfillment. With document verification enabled, it checks each eligible PDF before reuse. Only missing or invalid documents need generation. A successful check clears previous warnings. If generation fails, the previous link remains stored and the widget shows a document warning separately from tracking errors. Pickup confirmation still gates manifest generation.
+
 Read shipment state separately from tracking activity. `track_status` describes activity availability, not shipment status. Sparse activity responses must preserve dates and scans. Unzoned carrier dates use IST. Manual pickup acknowledgement survives missing activities in fulfillment data. The widget uses the configured SDK and displays missing documents as a retryable carrier outcome.
 
 These public Admin routes require authentication and a consuming authorization policy. A host application can require an order-management capability for pickup and Sync, and a separate order-read capability for tracking. The provider must not infer staff grants from native visibility.
