@@ -12,7 +12,7 @@ Connect Medusa stock locations to Shiprocket pickup addresses, quote live INR de
 ## Install
 
 ```sh
-npm install @abhi1693/medusa-fulfillment-shiprocket@0.0.2
+npm install @abhi1693/medusa-fulfillment-shiprocket@0.0.3
 ```
 
 ## Requirements and local verification
