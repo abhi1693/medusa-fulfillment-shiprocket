@@ -85,7 +85,7 @@ export default class ShiprocketClient {
   private accountScope: string
   private email: string
   private password: string
-  private axios: AxiosInstance
+  private axios!: AxiosInstance
   private token: string | null = null
   private isDisposed = false
   private logger?: Logger
@@ -1851,6 +1851,9 @@ export default class ShiprocketClient {
   async createDocuments(
     fulfillment: any,
     options: {
+      saved?: Partial<
+        Record<"label_url" | "manifest_url" | "invoice_url", unknown>
+      >
       pickupConfirmed?: boolean
       awbConfirmed?: boolean
       pickupFailed?: boolean
@@ -1880,10 +1883,26 @@ export default class ShiprocketClient {
     const post = async (
       path: string,
       payload: any,
-      key: string,
+      key: "manifest_url" | "label_url" | "invoice_url",
       flag: string,
       expected: any
     ): Promise<string> => {
+      const saved = options.saved?.[key]
+      if (
+        path !== "/manifests/print" &&
+        typeof saved === "string" &&
+        URL.canParse(saved)
+      ) {
+        const url = new URL(saved)
+        if (url.protocol === "https:" && !url.username && !url.password) {
+          if (!this.verifyDocuments) return saved
+          const checked = await checkDocument(saved, this.requestTimeout)
+          if (checked.available) {
+            status[key.replace("_url", "")] = checked
+            return saved
+          }
+        }
+      }
       try {
         const res = await (await this.getSharedAxios()).post(path, payload)
         const body = res.data?.data ?? res.data
@@ -1966,7 +1985,9 @@ export default class ShiprocketClient {
       manifest,
       label,
       invoice,
-      ...(this.verifyDocuments || options.pickupFailed ? { status } : {}),
+      ...(this.verifyDocuments || options.pickupFailed || options.saved
+        ? { status }
+        : {}),
     }
   }
 

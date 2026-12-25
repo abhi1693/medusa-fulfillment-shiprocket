@@ -1,26 +1,23 @@
-# Medusa fulfillment Shiprocket
+# Medusa Shiprocket Fulfillment
 
-## Pickup address mappings
+[![CI](https://github.com/abhi1693/medusa-fulfillment-shiprocket/actions/workflows/ci.yaml/badge.svg?branch=master)](https://github.com/abhi1693/medusa-fulfillment-shiprocket/actions/workflows/ci.yaml)
+[![Medusa 2.25.4](https://img.shields.io/badge/Medusa-2.25.4-7c3aed)](https://docs.medusajs.com/)
+[![MIT license](https://img.shields.io/github/license/abhi1693/medusa-fulfillment-shiprocket)](LICENSE)
+[![Sponsor](https://img.shields.io/badge/Sponsor-abhi1693-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/abhi1693)
 
-The settings pickup table maps existing Shiprocket pickup addresses to existing Medusa stock locations. It does not create or delete addresses/locations or edit their names, contact details or physical addresses. Create, update and remove change only the established `shiprocket_pickup_id` and `shiprocket_pickup_scope` metadata keys through the public native update workflow. Multiple stock locations may share a pickup; each location keeps one pickup link. Pickup mapping is managed only from the settings table; no location-detail widget is registered.
+Connect Medusa stock locations to Shiprocket pickup addresses, quote live INR delivery rates at checkout, and create carrier orders from Medusa fulfillments. Staff can configure packing and whole-rupee rounding in Admin. The consuming application supplies the checkout and order-management adapters described in the [consumer integration guide](docs/CONSUMER_ADAPTER.md).
 
-`GET /admin/shiprocket-pickup-mappings` projects current pickup addresses and location associations; `POST` accepts strict `create`, `update` or `remove` commands bound to the connection scope and the location's revision. A fresh carrier lookup validates references before create/update; remove needs no carrier request. Mapping commands use a per-location public locking-module mutex and recheck native revisions after the carrier read. Stale/different-connection and missing-address associations remain visible for review. Native metadata updates outside these entry points are not a cross-module atomic transaction; no native tables are edited directly.
+[Install](#install) · [Configure Medusa](#medusa-configuration) · [Map pickup addresses](#pickup-address-mappings) · [Set shipping rates](#rates-units-and-courier-choice) · [Carrier validation](#current-validation-and-remaining-carrier-limits)
 
-Consumers authorize reads with their stock-location/settings read capabilities, and writes with the owning stock-location management capability. The Uniek adapter declares these profiles separately from credential-management permissions. The reusable `source/admin/components/pickup-mappings` component takes `canRead` and `canWrite`; the host still enforces server authorization. It renders a searchable, paginated table, existing-record selectors, remove confirmation and read-only/error states. No pickup is scheduled by mapping an address.
+## Install
 
-## Multi-item package policy
-
-Provider option `multiple_items` accepts `split_shipment` (default: one carrier order per physical unit) or `single_shipment` (one combined carrier order per pickup/shipping group). Quantity three produces three orders in split mode. Combined mode sums actual weights across quantities and quotes one package. Set `single_shipment_dimensions` to `largest_item` (default: all three dimensions from the greatest-volume unit) or `stacked` (maximum length/width and summed quantity-weighted heights). Configure these fields in Shipping → Packing. Invalid values are rejected at startup. Largest-item dimensions are an approximation, not proof that all contents fit that carton.
-
-The paid signed package plan freezes quantities, measurements, strategy and carrier cost. Configuration/catalog changes cannot repartition it; a combined package must be fulfilled together. Existing split plans continue through their saved plan. Checkout pricing, package dispatch, courier selection and timeout recovery all use the same package snapshot. Separate AWB, pickup and document actions continue per resulting native fulfillment. Consumers still supply the public package/courier/recovery adapters described below.
-
-For cables or other items with missing native shipping fields, opt into `missing_measurements: "use_defaults"`; the default `reject` preserves strict validation. Only null/undefined fields use defaults. Recorded variant/product values, including small actual weights, remain authoritative; malformed/nonpositive values still fail validation. Defaults are `default_item_weight_grams: 500` and `default_item_length_mm`, `default_item_width_mm`, `default_item_height_mm`: `6`. The weight matches Shiprocket's documented platform default; 6 mm is the smallest whole millimetre above its API's strict >0.5 cm dimension threshold, not a claimed default carton. All operational values come from the saved database settings. Custom default weights must be positive; default dimensions must exceed 5 mm. Resolved defaults are frozen into the signed paid measurements and never written back to the catalog.
-
-Shiprocket fulfillment and live delivery rates for Medusa v2. Install the scoped release with `npm install @abhi1693/medusa-fulfillment-shiprocket@0.0.1`.
+```sh
+npm install @abhi1693/medusa-fulfillment-shiprocket@0.0.3
+```
 
 ## Requirements and local verification
 
-Node >=22.22.0 (Docker pins 24.21.0), npm 12.2.2, Medusa 2.23.0, PostgreSQL and a configured Medusa event bus. The Admin build uses Medusa UI 4.3.0, React 19 and Vite 8.
+Node >=22.22.0 (Docker pins 24.21.0), npm 12.2.2, Medusa 2.25.4, PostgreSQL and a configured Medusa event bus. The Admin build uses Medusa UI 4.3.11, React 19 and Vite 8.
 
 ```sh
 docker compose run --rm --build plugin-test
@@ -65,6 +62,22 @@ Use the single Admin connection detail page to verify and save the API-user emai
 In Shiprocket **Settings → API**, enable **Buyer's Details Access → Allowed** for this API user as well as its required module permissions. Without buyer access, shipment GETs can return HTTP 200 with `Not Authorized` contact/address values. Existing-shipment verification remains blocked until access is fixed. See the official [API-user setup instructions](https://apidocs.shiprocket.in/?version=latest).
 
 Never commit actual credentials. Sandbox authentication availability and rate limits remain carrier-controlled. Test mode is the validated integration focus; the standalone suite does not certify production carrier behavior.
+
+## Pickup address mappings
+
+The settings pickup table maps existing Shiprocket pickup addresses to existing Medusa stock locations. It does not create or delete addresses/locations or edit their names, contact details or physical addresses. Create, update and remove change only the established `shiprocket_pickup_id` and `shiprocket_pickup_scope` metadata keys through the public native update workflow. Multiple stock locations may share a pickup; each location keeps one pickup link. Pickup mapping is managed only from the settings table; no location-detail widget is registered.
+
+`GET /admin/shiprocket-pickup-mappings` projects current pickup addresses and location associations; `POST` accepts strict `create`, `update` or `remove` commands bound to the connection scope and the location's revision. A fresh carrier lookup validates references before create/update; remove needs no carrier request. Mapping commands use a per-location public locking-module mutex and recheck native revisions after the carrier read. Stale/different-connection and missing-address associations remain visible for review. Native metadata updates outside these entry points are not a cross-module atomic transaction; no native tables are edited directly.
+
+Consumers authorize reads with their stock-location/settings read capabilities, and writes with the owning stock-location management capability. A consuming application's adapter can declare these profiles separately from credential-management permissions. The reusable `source/admin/components/pickup-mappings` component takes `canRead` and `canWrite`; the host still enforces server authorization. It renders a searchable, paginated table, existing-record selectors, remove confirmation and read-only/error states. No pickup is scheduled by mapping an address.
+
+## Multi-item package policy
+
+Provider option `multiple_items` accepts `split_shipment` (default: one carrier order per physical unit) or `single_shipment` (one combined carrier order per pickup/shipping group). Quantity three produces three orders in split mode. Combined mode sums actual weights across quantities and quotes one package. Set `single_shipment_dimensions` to `largest_item` (default: all three dimensions from the greatest-volume unit) or `stacked` (maximum length/width and summed quantity-weighted heights). Configure these fields in Shipping → Packing. Invalid values are rejected at startup. Largest-item dimensions are an approximation, not proof that all contents fit that carton.
+
+The paid signed package plan freezes quantities, measurements, strategy and carrier cost. Configuration/catalog changes cannot repartition it; a combined package must be fulfilled together. Existing split plans continue through their saved plan. Checkout pricing, package dispatch, courier selection and timeout recovery all use the same package snapshot. Separate AWB, pickup and document actions continue per resulting native fulfillment. Consumers still supply the public package/courier/recovery adapters described below.
+
+For cables or other items with missing native shipping fields, opt into `missing_measurements: "use_defaults"`; the default `reject` preserves strict validation. Only null/undefined fields use defaults. Recorded variant/product values, including small actual weights, remain authoritative; malformed/nonpositive values still fail validation. Defaults are `default_item_weight_grams: 500` and `default_item_length_mm`, `default_item_width_mm`, `default_item_height_mm`: `6`. The weight matches Shiprocket's documented platform default; 6 mm is the smallest whole millimetre above its API's strict >0.5 cm dimension threshold, not a claimed default carton. All operational values come from the saved database settings. Custom default weights must be positive; default dimensions must exceed 5 mm. Resolved defaults are frozen into the signed paid measurements and never written back to the catalog.
 
 ## Pickup locations
 
@@ -143,7 +156,10 @@ Callers must serialize each native order, persist attempt ownership/selection/ac
 
 The separate public client `inspectCancelledFulfillment(args, protectedOrderIds, referenceHint)` is read-only. It derives the original stable base from the trusted native financial snapshot and performs authenticated history/order GETs without checking the old courier or rates. Only an exact saved reference with verified unbooked, unlinked cancellations succeeds; active/pending, absent, contradictory, booked or pickup-marked records remain blocked. Its result includes `base_reference`, the next safe `reference`, and nonempty confirmed `cancelled_order_ids`. Consumers must retain the canceled reference by account scope/base so later dispatch of that package cannot reuse a permanently consumed reference after other packages finish. This method never clears native journals or reservations.
 
-Shipment review normalizes native India province codes to carrier state names. New fulfillment requests send the state name while native addresses retain their original province keys. A redacted recipient phone can be corroborated only through matching shipment identity and destination. Shiprocket may return blank billing fields and top-level `shipping_is_billing=0` while preserving the original true flag in `others.shipping_is_billing`. Billing is then derived from the verified recipient only if the expected request explicitly uses the same address and all expected billing/recipient details agree. Partial contradictory billing, distinct billing, missing flags and unverifiable recipients remain blocked. The review records `billing.same_as_shipping` as a warning; parcel, courier, ownership and financial checks remain mandatory.
+Shipment review normalizes native India province codes to carrier state names. New fulfillment requests send the state name while native addresses retain their original province keys. A redacted recipient phone can be corroborated only through matching shipment identity and destination. Parcel, courier, ownership and financial checks remain mandatory.
+
+- **Separate addresses.** When the saved request has `shipping_is_billing=false`, [Get Specific Order Details](https://apidocs.shiprocket.in/#aa23cc40-6ee8-4ce0-b0ab-1a7291514299) can return blank `billing_state_name` or `billing_pincode`. The verifier checks the corresponding `others.billing_state` or `others.billing_pincode` against the saved billing value. These nested fields were observed in a live response on 2026-12-14 and may be absent. Each field needs at least one matching value and all populated copies must agree. A same-address flag blocks the fallback. The review records `billing.state_from_others` or `billing.pincode_from_others` when it uses a nested value. It never substitutes the delivery state or PIN.
+- **Same address.** Shiprocket may omit all billing fields and return top-level `shipping_is_billing=0` while preserving the original true flag in `others.shipping_is_billing`. The verifier can derive billing from the verified recipient only with an explicit same-address flag, a matching saved request and identical expected billing and recipient details. The review records `billing.same_as_shipping` as a warning.
 
 ### Rate diagnostics
 

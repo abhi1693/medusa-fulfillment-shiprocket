@@ -80,7 +80,7 @@ class ShipRocketFulfillmentProviderService extends AbstractFulfillmentProviderSe
       Partial<import("../../shared/operational-settings").OperationalSettings>
     >
   }
-  protected client: ShiprocketClient
+  protected client!: ShiprocketClient
 
   /**
    * Validates the plugin options at startup.

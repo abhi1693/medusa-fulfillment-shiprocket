@@ -1500,6 +1500,73 @@ test("manual fulfillment creates a bound draft without AWB or pickup, then assig
   )
   assert.equal(f.calls.length, before)
 })
+test("manual AWB verifies separate billing from the existing order before booking once", async (t) => {
+  const f = setup(t, {
+    auto_assign_awb: false,
+    assignment_secret: assignmentKey,
+  })
+  const draft = await f.client.create(
+    { id: "ful_manual" },
+    items,
+    {
+      ...order,
+      billing_address: {
+        ...order.shipping_address,
+        address_1: "Fixture billing address",
+        postal_code: "110001",
+      },
+    },
+    pickup,
+    { courier_company_id: 2, amount: 50 }
+  )
+  const sent = f.calls.find((c) => c.url === "/orders/create/adhoc").data
+  assert.equal(sent.shipping_is_billing, false)
+  assert.equal(sent.billing_pincode, 110001)
+  assert.equal(sent.shipping_pincode, 110077)
+  const remote = remoteFixture(sent, {
+    order_id: 100,
+    shipment_id: 42,
+    merchant_reference: sent.order_id,
+  })
+  remote.shipping_is_billing = 0
+  remote.billing_state_name = ""
+  remote.billing_pincode = ""
+  remote.others.billing_state = sent.billing_state
+  remote.others.billing_pincode = sent.shipping_pincode
+  f.setExisting(remote)
+  f.calls.length = 0
+  let writes = 0
+  const assign = () =>
+    f.client.assignDeferredAwb(draft, "ful_manual", {
+      pending: false,
+      beforeAssign: async () => {
+        writes++
+      },
+    })
+  await assert.rejects(assign, /billing\.billing_pincode/)
+  assert.equal(writes, 0)
+  assert.deepEqual(
+    f.calls.map((c) => c.url),
+    ["/orders/show/100"]
+  )
+
+  remote.others.billing_pincode = sent.billing_pincode
+  assert.equal((await assign()).awb, "FIXTURE")
+  assert.equal(writes, 1)
+  assert.deepEqual(
+    f.calls.filter((c) => c.url === "/courier/assign/awb").map((c) => c.data),
+    [{ shipment_id: 42, courier_id: 2 }]
+  )
+  assert.ok(
+    !f.calls.some((c) =>
+      [
+        "/orders/create/adhoc",
+        "/orders/cancel",
+        "/courier/generate/pickup",
+      ].includes(c.url)
+    )
+  )
+})
 test("manual AWB assignment recovers 504 within the same action without replaying POST", async (t) => {
   const f = setup(t, {
     auto_assign_awb: false,
@@ -1759,7 +1826,7 @@ test("expired checks cannot retry and a late AWB is adopted before a confirmed r
   )
   const fresh = await f.call(checkAwbRoute)
   let reads = 0
-  f.setOnRead((_count, remote) => {
+  f.setOnRead((_count: number, remote: any) => {
     if (++reads === 2) {
       remote.shipments.awb = "LATE-AWB"
       remote.shipments.status = "AWB ASSIGNED"

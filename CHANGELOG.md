@@ -1,5 +1,13 @@
 # Changelog — @abhi1693/medusa-fulfillment-shiprocket
 
+## 0.0.3
+
+Refresh tracking without generating or downloading documents. Generate and Retry documents reuse valid links. API clients requesting documents must send `operation: "documents"` with the fulfillment ID to the sync route. Existing-order verification also checks separate billing details.
+
+## 0.0.2
+
+Supports custom whole-rupee shipping rounding increments and accepts an empty pickup address list from Shiprocket. Targets Medusa 2.22.4.
+
 ## 0.0.1
 
 First public release under the `@abhi1693` scope.
