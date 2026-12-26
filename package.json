@@ -1,6 +1,6 @@
 {
   "name": "@abhi1693/medusa-fulfillment-shiprocket",
-  "version": "0.0.3",
+  "version": "0.1.0",
   "description": "Shiprocket India fulfillment and live rates provider for Medusa v2.",
   "author": "SAM-AEL (https://www.github.com/SAM-AEL)",
   "homepage": "https://github.com/abhi1693/medusa-fulfillment-shiprocket#readme",
@@ -90,16 +90,16 @@
     "prepare": "npm run build && npm run check:package"
   },
   "dependencies": {
-    "axios": "^1.7.0"
+    "axios": "^1.23.0"
   },
   "devDependencies": {
-    "@medusajs/admin-sdk": "2.25.4",
-    "@medusajs/cli": "2.25.4",
-    "@medusajs/framework": "2.25.4",
-    "@medusajs/icons": "2.25.4",
-    "@medusajs/medusa": "2.25.4",
-    "@medusajs/test-utils": "2.25.4",
-    "@medusajs/ui": "4.3.11",
+    "@medusajs/admin-sdk": "2.25.5",
+    "@medusajs/cli": "2.25.5",
+    "@medusajs/framework": "2.25.5",
+    "@medusajs/icons": "2.25.5",
+    "@medusajs/medusa": "2.25.5",
+    "@medusajs/test-utils": "2.25.5",
+    "@medusajs/ui": "4.3.12",
     "@swc/core": "1.16.32",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
@@ -120,12 +120,21 @@
   "engines": {
     "node": ">=22.22.0"
   },
-  "packageManager": "npm@12.2.2",
+  "packageManager": "npm@12.2.3",
   "types": ".medusa/server/src/providers/shiprocket/index.d.ts",
   "contributors": [
     "Abhimanyu Saharan (https://github.com/abhi1693)"
   ],
   "bugs": {
     "url": "https://github.com/abhi1693/medusa-fulfillment-shiprocket/issues"
+  },
+  "overrides": {
+    "@mapbox/node-pre-gyp": {
+      "tar": "8.2.1"
+    },
+    "@rushstack/node-core-library": {
+      "ajv": "8.21.0",
+      "semver": "7.8.6"
+    }
   }
 }
