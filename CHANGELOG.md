@@ -1,5 +1,9 @@
 # Changelog — @abhi1693/medusa-fulfillment-shiprocket
 
+## 0.1.0
+
+Update Medusa, React and Axios. [Release notes](docs/releases/0.1.0.md)
+
 ## 0.0.3
 
 Refresh tracking without generating or downloading documents. Generate and Retry documents reuse valid links. API clients requesting documents must send `operation: "documents"` with the fulfillment ID to the sync route. Existing-order verification also checks separate billing details.

@@ -1,5 +1,5 @@
 FROM node:24.21.0-bookworm-slim AS testing
-RUN npm install --global npm@12.2.2
+RUN npm install --global npm@12.2.3
 WORKDIR /plugin
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
