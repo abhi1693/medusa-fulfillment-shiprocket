@@ -85,7 +85,7 @@ export default class ShiprocketClient {
   private accountScope: string
   private email: string
   private password: string
-  private axios: AxiosInstance
+  private axios!: AxiosInstance
   private token: string | null = null
   private isDisposed = false
   private logger?: Logger

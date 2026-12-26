@@ -1826,7 +1826,7 @@ test("expired checks cannot retry and a late AWB is adopted before a confirmed r
   )
   const fresh = await f.call(checkAwbRoute)
   let reads = 0
-  f.setOnRead((_count, remote) => {
+  f.setOnRead((_count: number, remote: any) => {
     if (++reads === 2) {
       remote.shipments.awb = "LATE-AWB"
       remote.shipments.status = "AWB ASSIGNED"

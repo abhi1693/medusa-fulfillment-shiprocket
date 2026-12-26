@@ -1,7 +1,7 @@
 # Medusa Shiprocket Fulfillment
 
 [![CI](https://github.com/abhi1693/medusa-fulfillment-shiprocket/actions/workflows/ci.yaml/badge.svg?branch=master)](https://github.com/abhi1693/medusa-fulfillment-shiprocket/actions/workflows/ci.yaml)
-[![Medusa 2.22.4](https://img.shields.io/badge/Medusa-2.22.4-7c3aed)](https://docs.medusajs.com/)
+[![Medusa 2.25.5](https://img.shields.io/badge/Medusa-2.25.5-7c3aed)](https://docs.medusajs.com/)
 [![MIT license](https://img.shields.io/github/license/abhi1693/medusa-fulfillment-shiprocket)](LICENSE)
 [![Sponsor](https://img.shields.io/badge/Sponsor-abhi1693-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/abhi1693)
 
@@ -12,12 +12,13 @@ Connect Medusa stock locations to Shiprocket pickup addresses, quote live INR de
 ## Install
 
 ```sh
-npm install @abhi1693/medusa-fulfillment-shiprocket@0.0.3
+npm install @abhi1693/medusa-fulfillment-shiprocket@0.1.0
 ```
 
 ## Requirements and local verification
 
-Node >=22.22.0 (Docker pins 24.21.0), npm 12.2.2, Medusa 2.22.4, PostgreSQL and a configured Medusa event bus. The Admin build pins Medusa UI 4.2.11. Other Medusa versions have not been validated.
+Node >=22.22.0 (Docker pins 24.21.0), npm 12.2.3, Medusa 2.25.5, PostgreSQL and a configured Medusa event bus. The Admin build uses Medusa UI 4.3.12, React 19 and Vite 8.
+The minimum Medusa peer version is 2.25.4. Keep 0.0.3 on older hosts.
 
 ```sh
 docker compose run --rm --build plugin-test
